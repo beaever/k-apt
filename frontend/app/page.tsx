@@ -121,12 +121,11 @@ const describeError = (err: unknown) =>
 export default function Home() {
   const [regions, setRegions] = useState<string[]>(["서울", "인천", "경기"]);
   const [keyword, setKeyword] = useState(WORK_TYPES[0]);
-  const [dateStart, setDateStart] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 30);
-    return toDateInputValue(d);
-  });
-  const [dateEnd, setDateEnd] = useState(() => toDateInputValue(new Date()));
+  // 날짜는 화면이 뜬 뒤에 채운다. 렌더 중에 계산하면 빌드한 날의 날짜가 HTML의 min/max에 굳어
+  // 설치본에서 종료일이 빌드일 이후로 안 골라지고 검색도 막혔다
+  const [dateStart, setDateStart] = useState("");
+  const [dateEnd, setDateEnd] = useState("");
+  const [today, setToday] = useState("");
   const [status, setStatus] = useState<Status>("idle");
   const [jobId, setJobId] = useState<string | null>(null);
   const [rows, setRows] = useState<ResultRow[]>([]);
@@ -177,7 +176,12 @@ export default function Home() {
     start.setDate(start.getDate() - days);
     setDateStart(toDateInputValue(start));
     setDateEnd(toDateInputValue(end));
+    setToday(toDateInputValue(end));
   };
+
+  // 오늘 날짜는 브라우저에서만 알 수 있어 화면이 뜬 뒤 한 번 채운다 (위 dateStart 주석)
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => applyQuickRange(30), []);
 
   const toggleRegion = (r: string) => {
     setRegions((prev) =>
@@ -357,7 +361,6 @@ export default function Home() {
   const activeFilterCount = Object.keys(colFilters).length;
 
   const rangeDays = (new Date(dateEnd).getTime() - new Date(dateStart).getTime()) / 86_400_000;
-  const today = toDateInputValue(new Date());
   const activeQuickRange = QUICK_RANGES.find((r) => {
     const start = new Date();
     start.setDate(start.getDate() - r.days);

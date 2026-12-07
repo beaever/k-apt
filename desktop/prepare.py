@@ -7,6 +7,7 @@
 import hashlib
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -77,6 +78,11 @@ def main():
         run(npm, "ci", "--no-audit", "--no-fund", cwd=FRONTEND)
     # API 주소를 비워 화면이 자신을 내준 서버(같은 주소)로 요청하게 한다
     run(npm, "run", "build", cwd=FRONTEND, env={"DESKTOP_BUILD": "1", "NEXT_PUBLIC_API_BASE": ""})
+    # 렌더 중에 계산한 날짜가 HTML에 굳으면 설치본에서 빌드일 이후 날짜로 검색할 수 없다 (PR #30).
+    # 빌드 당일에는 날짜가 맞아 화면 점검으로는 안 잡히므로 HTML을 직접 본다
+    with open(os.path.join(FRONTEND, "out", "index.html"), encoding="utf-8") as f:
+        if baked := re.search(r'(?:min|max|value)="\d{4}-\d{2}-\d{2}"', f.read()):
+            raise SystemExit(f"화면 빌드에 날짜가 고정돼 있습니다({baked.group()}). 날짜는 화면이 뜬 뒤 채워야 합니다.")
     print("준비 완료:", RESOURCES)
 
 

@@ -23,10 +23,11 @@ from app.parser import step3_parse
 
 app = FastAPI(title="K-apt 낙찰 정보 수집기")
 
-# 배포 시 CORS_ORIGINS 환경변수(쉼표 구분)로 프런트엔드 주소를 제한할 수 있음.
-# 미설정 시 기존과 동일하게 전체 허용(로컬 개발용 기본값).
+# 배포 시 CORS_ORIGINS 환경변수(쉼표 구분)로 프런트엔드 주소를 정한다.
+# 미설정 시 실행기의 화면 서버만 허용한다 (설치 앱은 화면과 서버가 같은 주소라 필요 없음).
+# 전체 허용이면 사용자가 연 다른 사이트가 이 PC에서 수집을 시켜 K-apt 접속 제한을 부를 수 있다.
 _cors_origins_env = os.environ.get("CORS_ORIGINS")
-_cors_origins = [o.strip() for o in _cors_origins_env.split(",")] if _cors_origins_env else ["*"]
+_cors_origins = [o.strip() for o in _cors_origins_env.split(",")] if _cors_origins_env else ["http://localhost:3000"]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
@@ -150,7 +151,8 @@ async def run_collect(
             for page_no in range(1, total_pages + 1):
                 job["message"] = f"'{term}' 낙찰공고 목록을 수집하고 있어요 ({page_no}/{total_pages} 페이지)"
                 if page_no > 1:
-                    await step1_search.go_to_page(page, page_no)
+                    # 여기서 한 번 끊기면 앞서 모은 목록까지 버리고 처음부터 다시 수집하게 된다
+                    await _retry("목록 페이지 이동", lambda: step1_search.go_to_page(page, page_no))
                 for row in await step1_search.scrape_list(page):
                     # 공고번호가 없는 행은 서로 다른 공고일 수 있어 합치지 않는다 (워커가 실패로 남김)
                     # 두 검색어에 모두 걸린 공고("아스팔트 아스콘 포장")는 한 번만 넣는다

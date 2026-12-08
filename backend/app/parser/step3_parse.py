@@ -77,6 +77,9 @@ OCR_MAX_PAGES = 2
 # 스캔본에도 숨은 글자가 몇 자 있을 수 있다 (실측 쪽당 스캔본 5자 이하, 일반 문서 334자 이상)
 MIN_PDF_CHARS_PER_PAGE = 100
 SCAN_PDF_ERROR = "PDF에서 텍스트를 추출하지 못함(스캔 이미지 PDF일 가능성)"
+# 참가 요건이 아니라 업체가 채워 내는 서식(파일 이름이 서식 이름으로 끝남). "입찰서 제출 안내"처럼 공고일 수 있는
+# 이름은 걸리지 않게 끝만 본다. 특허번호가 적힐 수 있는 협약서는 넣지 않는다
+FORM_FILE_NAME = re.compile(r"(?:동의서|신청서|입찰서|위임장|서약서|확약서|각서)(?:_\d+)?\.\w+$")
 # 공고문 전체에 관련 문구가 전혀 없으면 요건이 없는 공고로 본다 (실제 공고 25건 중 9건이 특허/공법 요건 없음)
 NOT_APPLICABLE = "해당 없음(공고문에 관련 요건 없음)"
 
@@ -406,7 +409,11 @@ def parse_files(paths: list[str], fetch_error: str | None = None, ocr: bool = Fa
     any_text_extracted = False
 
     for path in paths:
-        text, err = extract_text(path, ocr)
+        # 글자 인식은 쪽당 수 초라 참가 요건이 없는 서식(동의서·입찰서 등) 스캔본은 읽지 않는다
+        form = FORM_FILE_NAME.search(os.path.basename(path))
+        text, err = extract_text(path, ocr and not form)
+        if err == SCAN_PDF_ERROR and ocr and form:
+            continue
         if err:
             extract_errors.append(f"{os.path.basename(path)}: {err}")
             continue

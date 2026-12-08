@@ -237,6 +237,24 @@ def test_partly_scanned_notice_requests_ocr():
         step3_parse.extract_text = original
 
 
+def test_scanned_forms_are_not_ocr_read():
+    """서식 이름(동의서·신청서·입찰서 등)으로 끝나는 스캔본은 글자 인식을 하지 않고, 읽지 못한 파일로도 세지 않는다."""
+    original = step3_parse.extract_text
+    calls = []
+
+    def fake(path, ocr=False):
+        calls.append((path, ocr))
+        return ("자본금 5억 이상", None) if ocr else ("", step3_parse.SCAN_PDF_ERROR)
+
+    step3_parse.extract_text = fake
+    try:
+        parsed = parse_files(["입찰계획서.pdf", "개인정보_동의서.pdf", "입찰서_1.pdf", "입찰서 제출 안내.pdf"], None, True)
+    finally:
+        step3_parse.extract_text = original
+    assert [p for p, ocr in calls if ocr] == ["입찰계획서.pdf", "입찰서 제출 안내.pdf"], calls
+    assert parsed["capital_found"] and not parsed["extract_errors"], parsed
+
+
 def test_method_requirement_without_method_word_needs_review():
     """공법·특허라는 말 없는 공법 요건을 "요건 없음"으로 단정하지 않고 근거 문장을 남긴다."""
     for line in ("바. 내구성과 접착성을 향상시키는 유화 아스팔트 시공 가능 업체", "마. 기술능력 : 개질 유화 아스팔트 조성물"):

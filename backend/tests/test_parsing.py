@@ -237,6 +237,24 @@ def test_partly_scanned_notice_requests_ocr():
         step3_parse.extract_text = original
 
 
+def test_scanned_forms_are_not_ocr_read():
+    """서식 이름(동의서·신청서·입찰서 등)으로 끝나는 스캔본은 글자 인식을 하지 않고, 읽지 못한 파일로도 세지 않는다."""
+    original = step3_parse.extract_text
+    calls = []
+
+    def fake(path, ocr=False):
+        calls.append((path, ocr))
+        return ("자본금 5억 이상", None) if ocr else ("", step3_parse.SCAN_PDF_ERROR)
+
+    step3_parse.extract_text = fake
+    try:
+        parsed = parse_files(["입찰계획서.pdf", "개인정보_동의서.pdf", "입찰서_1.pdf", "입찰서 제출 안내.pdf"], None, True)
+    finally:
+        step3_parse.extract_text = original
+    assert [p for p, ocr in calls if ocr] == ["입찰계획서.pdf", "입찰서 제출 안내.pdf"], calls
+    assert parsed["capital_found"] and not parsed["extract_errors"], parsed
+
+
 def test_method_requirement_without_method_word_needs_review():
     """공법·특허라는 말 없는 공법 요건을 "요건 없음"으로 단정하지 않고 근거 문장을 남긴다."""
     for line in ("바. 내구성과 접착성을 향상시키는 유화 아스팔트 시공 가능 업체", "마. 기술능력 : 개질 유화 아스팔트 조성물"):
@@ -755,6 +773,78 @@ def test_search_terms_split_work_type():
     except ValidationError:
         return
     raise AssertionError("검색어가 비면 통과되면 안 됨")
+
+
+def test_bid_method_uses_client_name():
+    """K-apt 표기("최저 낙찰", "최저 입찰")를 분석표 수식이 세는 "최저가"로 통일한다."""
+    for method, expected in (("최저 낙찰", "최저가"), ("최저낙찰", "최저가"), ("최저 입찰", "최저가"), ("적격심사", "적격심사")):
+        assert to_row_dict({"bid_method": method})["낙찰방법"] == expected, method
+
+
+def test_external_popup_routes():
+    """원문 팝업 화면별로 공고문을 받는다: a2p 새 화면 파일첨부 표 / 처음 보는 화면(범용 다운로드, 화면 글) / 실패 시 화면 저장.
+
+    가짜 사이트를 브라우저 안에서 흉내 내므로 K-apt·대행사에는 접속하지 않는다.
+    """
+    import asyncio
+
+    from playwright.async_api import async_playwright
+
+    from app.crawler import step2_download
+
+    hwp = open(os.path.join(FIXTURE_DIR, "requirement_in_table.hwp"), "rb").read()
+    requirement = "참가자격 " + "자본금 5억원 이상, 최근 5년간 실적 5건 이상인 업체. " * 10
+    pages = {
+        # a2p.kr 새 화면(A20261117131203611)의 파일첨부 표 구조. 시방서는 받지 않아야 한다
+        "table": """<table class="X_documentTable__Q"><tbody>
+            <tr><td>입찰공고문</td><td>공고.hwp</td><td><button onclick="location.href='/f/입찰공고문.hwp'">다운로드</button></td></tr>
+            <tr><td>시방서</td><td>시방서.hwp</td><td><button onclick="location.href='/f/시방서.hwp'">다운로드</button></td></tr>
+            </tbody></table>""",
+        "unknown": """<button>메뉴 펼치기 첨부</button><a href="/f/서식.hwp">서식 다운로드</a>
+            <a href="/f/입찰_공고문.hwp">공고문 받기</a>""",
+        "text": f"<main>{requirement}</main>",
+        "empty": "<p>잠시 후 다시 시도해 주세요</p>",
+    }
+
+    async def route(r):
+        url = r.request.url
+        if "/f/" in url:
+            # 주소의 한글 파일 이름은 이미 %인코딩돼 있어 그대로 헤더에 쓴다
+            name = url.rsplit("/", 1)[1]
+            await r.fulfill(body=hwp, headers={"Content-Disposition": f"attachment; filename*=UTF-8''{name}"})
+        else:
+            await r.fulfill(body=f"<html><body>{pages[url.rsplit('/', 1)[1]]}</body></html>", content_type="text/html; charset=utf-8")
+
+    async def run(name):
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await (await browser.new_context(accept_downloads=True)).new_page()
+            await page.route("https://fake.test/**", route)
+            await page.goto(f"https://fake.test/{name}")
+            bid_dir, detail = tempfile.mkdtemp(), {}
+            known_wait, step2_download.KNOWN_AFTER_LOAD_MS = step2_download.KNOWN_AFTER_LOAD_MS, 1000
+            try:
+                files, error = await step2_download._read_popup(page, bid_dir, detail)
+                if not files:
+                    await step2_download._save_failed_page(page, bid_dir)
+            finally:
+                step2_download.KNOWN_AFTER_LOAD_MS = known_wait
+            await browser.close()
+            return [os.path.basename(f) for f in files], error, detail, sorted(os.listdir(bid_dir))
+
+    from urllib.parse import unquote
+
+    files, error, detail, _ = asyncio.run(run("table"))
+    assert [unquote(f) for f in files] == ["입찰공고문.hwp"] and error is None and "fallback_source" not in detail, (files, error)
+    files, error, detail, _ = asyncio.run(run("unknown"))
+    assert [unquote(f) for f in files] == ["입찰_공고문.hwp"] and detail["fallback_source"] == "범용 다운로드", (files, detail)
+    files, error, detail, _ = asyncio.run(run("text"))
+    assert files == [step2_download.PAGE_TEXT_FILE] and detail["fallback_source"] == "원문 화면 글", (files, detail)
+    files, error, detail, saved = asyncio.run(run("empty"))
+    assert not files and error == step2_download.UNKNOWN_PAGE_ERROR and "실패화면.html" in saved, (error, saved)
+    # 자동 탐색으로 받은 공고는 값을 찾아도 "확인 필요"
+    status = to_row_dict({"fallback_source": "범용 다운로드", "capital": "5억", "capital_found": True})["상태"]
+    assert "자동 탐색" in status, status
 
 
 if __name__ == "__main__":

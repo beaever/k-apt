@@ -14,6 +14,11 @@ on:
 permissions:
   contents: write
 
+# 같은 PR에 연달아 푸시하면 앞 실행은 취소하고 마지막 것만 끝까지 돌린다 (태그 릴리스 빌드는 취소하지 않음)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -51,7 +56,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           npm ci --no-audit --no-fund
-          npx electron-builder --publish ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
+          # PR 점검은 압축 안 한 앱(win-unpacked)만 쓰므로 설치 파일(NSIS) 만들기를 건너뛴다
+          npx electron-builder --publish ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }} ${{ github.event_name == 'pull_request' && '--dir' || '' }}
 
       - name: 만든 앱을 켜서 화면·문제 보고 버튼 확인 후, 끄면 수집 서버도 꺼지는지 확인
         shell: pwsh
@@ -94,6 +100,7 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
 
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           name: kapt-collector-setup
           path: desktop/dist/*.exe

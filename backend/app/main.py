@@ -2,10 +2,12 @@ import asyncio
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import time
 import uuid
+import zipfile
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date
 from multiprocessing import get_context
@@ -360,6 +362,11 @@ async def _run_job(job_id: str, req: CollectRequest, job_dir: str):
     except Exception as e:
         LOG.exception("수집 작업 오류")
         job.update(status="error", message=f"수집 중 오류가 발생했습니다({e})")
+    finally:
+        try:
+            _save_job_record(job_dir, job, req)
+        except OSError:
+            LOG.exception("작업 기록 저장 실패")
 
 
 @app.post("/api/collect")
@@ -403,6 +410,81 @@ async def download(job_id: str):
         filename=JOBS.get(job_id, {}).get("filename", "kapt_bid_result.xlsx"),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
+
+
+# 문제 보고 파일(zip)에 넣을 공고 폴더 용량 한도. 메일·메신저로 보낼 수 있게 제한하고 넘친 공고는 정보.txt에 적는다
+REPORT_MAX_NOTICE_BYTES = 100 * 1024 * 1024
+JOB_RECORD_FILE = "job.json"
+BID_IN_LINK = re.compile(r"bidNum=([\w-]+)")
+
+
+def _save_job_record(job_dir: str, job: dict, req: "CollectRequest"):
+    """작업 결과 요약을 작업 폴더에 남긴다. 앱을 다시 켜 메모리의 작업이 사라져도 문제 보고 파일에 들어가게 한다."""
+    record = {**job, "조건": req.model_dump(mode="json")}
+    with open(os.path.join(job_dir, JOB_RECORD_FILE), "w", encoding="utf-8") as f:
+        json.dump(record, f, ensure_ascii=False, indent=1)
+
+
+def build_report(out_path: str):
+    """의뢰처가 버튼 하나로 담당자에게 보낼 zip: 기록 파일, 최근 작업(24시간), 실패·확인 필요 공고 폴더."""
+    jobs, priority = [], {}
+    for name in sorted(os.listdir(STORAGE_DIR)):
+        record = os.path.join(STORAGE_DIR, name, JOB_RECORD_FILE)
+        if os.path.isfile(record):
+            with open(record, encoding="utf-8") as f:
+                jobs.append((name, json.load(f)))
+    # 공고 폴더 순서: 원문 화면을 못 읽은 공고 -> 수집 실패 -> 확인 필요 (용량 한도 안에서 앞에서부터 넣음)
+    for _, record in jobs:
+        for row in record.get("rows", []):
+            m = BID_IN_LINK.search(row.get("공고 링크", ""))
+            state = row.get("상태", "")
+            rank = 1 if state.startswith(step4_excel.STATUS_FAIL) else 2 if state.startswith(step4_excel.STATUS_CHECK) else None
+            if m and rank:
+                priority[m.group(1)] = min(rank, priority.get(m.group(1), rank))
+    for bid in os.listdir(CACHE_DIR) if os.path.isdir(CACHE_DIR) else []:
+        if os.path.exists(os.path.join(CACHE_DIR, bid, step2_download.FAILED_PAGE + ".html")):
+            priority[bid] = 0
+
+    included, skipped, total = [], [], 0
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as z:
+        log_dir = os.environ.get("KAPT_LOG_DIR")
+        for name in sorted(os.listdir(log_dir)) if log_dir and os.path.isdir(log_dir) else []:
+            if name.endswith(".log"):
+                z.write(os.path.join(log_dir, name), f"기록/{name}")
+        for name, _ in jobs:
+            for file in (JOB_RECORD_FILE, "result.xlsx"):
+                path = os.path.join(STORAGE_DIR, name, file)
+                if os.path.isfile(path):
+                    z.write(path, f"작업/{name}/{file}")
+        for bid in sorted(priority, key=lambda b: (priority[b], b)):
+            entry = os.path.join(CACHE_DIR, bid)
+            files = [os.path.join(d, f) for d, _, names in os.walk(entry) for f in names]
+            size = sum(os.path.getsize(f) for f in files)
+            if not files:
+                continue
+            if total + size > REPORT_MAX_NOTICE_BYTES:
+                skipped.append(bid)
+                continue
+            total += size
+            included.append(bid)
+            for f in files:
+                z.write(f, f"공고/{bid}/{os.path.relpath(f, entry)}")
+        info = [
+            f"만든 시각: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+            f"앱 버전: {os.environ.get('KAPT_APP_VERSION', '알 수 없음')}",
+            f"운영체제: {platform.platform()}",
+            f"최근 작업: {len(jobs)}건, 공고 폴더: {len(included)}건",
+        ]
+        if skipped:
+            info.append(f"용량 한도({REPORT_MAX_NOTICE_BYTES // 2**20}MB)로 빠진 공고: {', '.join(skipped)}")
+        z.writestr("정보.txt", "\n".join(info) + "\n")
+
+
+@app.get("/api/report")
+def report():
+    path = os.path.join(STORAGE_DIR, "report.zip")
+    build_report(path)
+    return FileResponse(path, filename=f"K-apt 수집기 문제 보고 {time.strftime('%Y%m%d-%H%M')}.zip", media_type="application/zip")
 
 
 # 데스크톱 앱은 화면(정적 파일)도 이 서버가 내준다 -> 화면 서버(Node.js)가 필요 없다.

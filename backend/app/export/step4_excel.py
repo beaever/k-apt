@@ -52,6 +52,8 @@ APT_SUFFIX = re.compile(r"\s*\(입대의\)\s*$")
 RECORD_YEARS = re.compile(r"(?<!\d)(\d{1,2})\s*(?:개\s*)?년")
 RECORD_HOUSEHOLDS = re.compile(r"(\d[\d,]*)\s*세대")
 RECORD_COUNT = re.compile(r"(\d+)\s*(?:[건회]|개(?!\s*년))")
+# K-apt 목록의 낙찰방법 표기("최저 낙찰" 등) -> 의뢰처 분석표의 이름 (2026-12-08 요청, 분석표 수식이 "최저가"로 셈)
+METHOD_ALIASES = {"최저낙찰": "최저가", "최저입찰": "최저가"}
 # 아파트 도로포장 입찰에서 상식적인 요건 범위. 벗어나면 숫자를 잘못 읽었을 가능성이 크다.
 # ponytail: 고정 범위 -> 다른 공종(대형 공사 등)으로 넓히면 범위 조정 필요
 CAPITAL_RANGE_EOK = (0.1, 50)
@@ -123,6 +125,12 @@ def _suspicions(r: dict, capital: str, record: str) -> list[tuple[str, str]]:
             "이 공고문은 스캔(이미지) PDF라 글자 인식으로 읽었어요. 글자 인식은 숫자·글자를 잘못 읽을 수 있어, "
             "값을 찾았더라도 원문과 한 번 대조해 주세요.",
         ))
+    if source := r.get("fallback_source"):
+        reasons.append((
+            f"공고문 자동 탐색({source})",
+            f"처음 보는 원문 사이트 화면이라 자동 탐색({source})으로 공고문을 확보했어요. 공고문이 아닌 파일·글에서 값을 읽었을 수 있어, "
+            "원문과 한 번 대조해 주세요.",
+        ))
     amounts = r.get("capital_amounts") or []
     if len(amounts) > 1:
         reasons.append((
@@ -184,7 +192,7 @@ def to_row_dict(r: dict) -> dict:
         "자본금": capital,
         "실적": record,
         "공법번호": r.get("patent_no", ""),
-        "낙찰방법": r.get("bid_method", ""),
+        "낙찰방법": METHOD_ALIASES.get(re.sub(r"\s+", "", r.get("bid_method", "")), r.get("bid_method", "")),
         "낙찰업체": r.get("winner", ""),
         "낙찰금액": r.get("bid_amount") or r.get("winner_amount", ""),
     }

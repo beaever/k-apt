@@ -9,6 +9,8 @@ const path = require("node:path");
 
 const WINDOWS = process.platform === "win32";
 const READY_TIMEOUT_MS = 180_000;
+// 서버 /api/report가 주는 파일 이름의 앞부분 (backend/app/main.py report)
+const REPORT_FILE_PREFIX = "K-apt 수집기 문제 보고";
 const RESOURCES = app.isPackaged ? process.resourcesPath : path.join(__dirname, "..");
 const BACKEND_DIR = path.join(RESOURCES, "backend");
 const FRONTEND_DIR = app.isPackaged ? path.join(RESOURCES, "frontend") : path.join(RESOURCES, "frontend", "out");
@@ -45,6 +47,9 @@ function startBackend(port) {
     ...process.env,
     KAPT_STORAGE_DIR: path.join(app.getPath("userData"), "storage"),
     KAPT_FRONTEND_DIR: FRONTEND_DIR,
+    // 문제 보고 파일(/api/report)에 기록 파일과 앱 버전을 넣는다
+    KAPT_LOG_DIR: app.getPath("userData"),
+    KAPT_APP_VERSION: app.getVersion(),
     // 한글 Windows의 기본 인코딩(cp949)으로는 로그에 못 쓰는 글자가 있다
     PYTHONUTF8: "1",
     PYTHONIOENCODING: "utf-8",
@@ -128,6 +133,16 @@ async function main() {
   const win = new BrowserWindow({ width: 1440, height: 900, minWidth: 900, minHeight: 600, autoHideMenuBar: true });
   const loading = "<html style='color-scheme:light dark'><body style='font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0;color:GrayText'>프로그램을 켜는 중이에요…</body>";
   win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(loading)}`);
+  // 문제 보고 파일은 저장 위치를 묻지 않고 다운로드 폴더에 저장한 뒤 탐색기에서 그 파일을 보여 준다
+  // (의뢰처가 파일을 찾지 않고 바로 카카오톡·메일로 보낼 수 있게). 엑셀은 지금처럼 저장 위치를 묻는다.
+  win.webContents.session.on("will-download", (_event, item) => {
+    if (!item.getFilename().startsWith(REPORT_FILE_PREFIX)) return;
+    const target = path.join(app.getPath("downloads"), item.getFilename());
+    item.setSavePath(target);
+    item.once("done", (_e, state) => {
+      if (state === "completed") shell.showItemInFolder(target);
+    });
+  });
   // 공고 원문·K-apt 링크는 앱 창이 아니라 사용자의 기본 브라우저에서 연다
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);

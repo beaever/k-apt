@@ -240,6 +240,8 @@ def serve(npm):
     backend_log = os.path.join(STATE_DIR, "backend.log")
     frontend_log = os.path.join(STATE_DIR, "frontend.log")
     procs = {}
+    # 문제 보고 파일(/api/report)에 이 폴더의 기록 파일을 넣는다
+    os.environ["KAPT_LOG_DIR"] = STATE_DIR
     try:
         print("프로그램을 켜는 중...")
         procs[backend_log] = start_process(

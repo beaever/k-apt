@@ -53,12 +53,13 @@ jobs:
           npm ci --no-audit --no-fund
           npx electron-builder --publish ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
 
-      - name: 만든 앱을 켜서 화면 확인 후, 끄면 수집 서버도 꺼지는지 확인
+      - name: 만든 앱을 켜서 화면·문제 보고 버튼 확인 후, 끄면 수집 서버도 꺼지는지 확인
         shell: pwsh
         env:
           KAPT_PORT: 8433
+          PYTHONIOENCODING: utf-8
         run: |
-          Start-Process desktop\dist\win-unpacked\KaptCollector.exe
+          Start-Process desktop\dist\win-unpacked\KaptCollector.exe -ArgumentList '--remote-debugging-port=9333'
           $ok = $false
           foreach ($i in 1..60) {
             try {
@@ -68,6 +69,9 @@ jobs:
           }
           if (-not $ok) { Get-Content "$env:APPDATA\KaptCollector\backend.log" -Tail 60; exit 1 }
           Write-Host "화면 응답 확인"
+          # 의뢰처가 누를 버튼: 다운로드 폴더에 zip이 바로 저장돼야 한다
+          & "desktop\dist\win-unpacked\resources\python\python.exe" backend\tests\check_report_button.py 9333 8433
+          if ($LASTEXITCODE) { Get-Content "$env:APPDATA\KaptCollector\backend.log" -Tail 60; exit 1 }
           taskkill /IM KaptCollector.exe
           Start-Sleep 10
           try {

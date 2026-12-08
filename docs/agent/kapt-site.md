@@ -22,6 +22,8 @@
 
 ## 외부 원문 ("해당 공고 가기" 팝업) — `_read_popup`
 위에서부터 차례로 시도하고, 앞 단계가 화면에 있으면 그 단계를 쓴다.
+화면이 다 뜰 때까지(networkidle, 최대 30초) 기다린 뒤 알려진 요소를 5초만 더 찾는다. 없으면 4번으로 간다.
+실제 화면 확인 기록: `docs/pr/external-popup-routes/real_pages.md`.
 1. **kg2b 등:** "공고원문" 링크 → 새 창의 `javascript:goLoad` 링크로 첨부를 받는다.
 2. **a2p 옛 화면:** "공고문 (전체) 다운로드" → "PDF 파일 다운로드". 원문 표의 세대수로 보정한다.
 3. **a2p 새 화면** (`/bids/kapt/<uuid>`): 하단 "파일첨부" 표(`table[class*=documentTable]`)에서

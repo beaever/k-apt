@@ -19,8 +19,10 @@ SITE_UNREACHABLE_ERROR = "원문 사이트에 접속하지 못함(사이트 보�
 UNKNOWN_PAGE_ERROR = "원문 페이지에서 공고문 파일이나 공고 내용을 찾지 못함(화면을 실패화면.html로 저장함)"
 PERMANENT_ERRORS = (EMPTY_FILE_LIST_ERROR, SITE_UNREACHABLE_ERROR, UNKNOWN_PAGE_ERROR)
 
-# 알려진 원문 화면의 링크·버튼을 기다리는 시간. 대행사 사이트가 느려 10초 안에 안 뜨는 경우가 있었다
+# 원문 화면이 다 뜨기를 기다리는 시간. 대행사 사이트가 느려 10초 안에 안 뜨는 경우가 있었다
 KNOWN_PAGE_WAIT_MS = 30000
+# 다 뜬 뒤 알려진 링크·버튼을 더 기다리는 시간
+KNOWN_AFTER_LOAD_MS = 5000
 # 처음 보는 원문 화면에서 눌러 볼 버튼·링크 글자와 받을 파일 형식
 GENERIC_DOWNLOAD_TEXT = re.compile(r"다운로드|첨부|공고문|\.(?:pdf|hwpx?)\b", re.IGNORECASE)
 GENERIC_MAX_CLICKS = 8
@@ -262,8 +264,14 @@ async def _read_popup(popup, bid_dir: str, detail: dict) -> tuple[list[str], str
     download_btn = popup.locator("text=/공고문\\s*(전체\\s*)?다운로드/").first
     # a2p.kr 새 화면(2026-11, 공고번호 A...): 하단 "파일첨부" 표의 행마다 [다운로드] 버튼
     file_rows = popup.locator("table[class*=documentTable] tbody tr")
+    # 화면이 다 뜰 때까지 기다린 뒤 알려진 요소를 짧게 찾는다. 알려진 요소를 30초 기다리면 처음 보는 화면은
+    # 매번 30초를 버린다 (실측 2026-12-08: a2p 옛·새 화면 모두 networkidle 1.3~2.2초 시점에 이미 요소가 있었다)
     try:
-        await doc_link.or_(download_btn).or_(file_rows.first).first.wait_for(timeout=KNOWN_PAGE_WAIT_MS)
+        await popup.wait_for_load_state("networkidle", timeout=KNOWN_PAGE_WAIT_MS)
+    except Exception:
+        pass  # 요청이 끊이지 않는 화면도 있어 그대로 찾아본다
+    try:
+        await doc_link.or_(download_btn).or_(file_rows.first).first.wait_for(timeout=KNOWN_AFTER_LOAD_MS)
     except Exception:
         return await _read_unknown_popup(popup, bid_dir, detail)
 

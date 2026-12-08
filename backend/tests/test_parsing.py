@@ -822,13 +822,13 @@ def test_external_popup_routes():
             await page.route("https://fake.test/**", route)
             await page.goto(f"https://fake.test/{name}")
             bid_dir, detail = tempfile.mkdtemp(), {}
-            known_wait, step2_download.KNOWN_PAGE_WAIT_MS = step2_download.KNOWN_PAGE_WAIT_MS, 1000
+            known_wait, step2_download.KNOWN_AFTER_LOAD_MS = step2_download.KNOWN_AFTER_LOAD_MS, 1000
             try:
                 files, error = await step2_download._read_popup(page, bid_dir, detail)
                 if not files:
                     await step2_download._save_failed_page(page, bid_dir)
             finally:
-                step2_download.KNOWN_PAGE_WAIT_MS = known_wait
+                step2_download.KNOWN_AFTER_LOAD_MS = known_wait
             await browser.close()
             return [os.path.basename(f) for f in files], error, detail, sorted(os.listdir(bid_dir))
 

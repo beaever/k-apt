@@ -6,10 +6,11 @@
   - 원문 팝업 경로는 `test_external_popup_routes`가 가짜 사이트(`page.route`)로 시험한다. K-apt에는 접속하지 않는다.
   - 새 원문 화면을 추가할 때는 이 테스트의 `pages`에 최소한의 HTML 구조를 더한다.
 - `backend/tests/check_parse_pool.py` — 실제 수집과 같은 별도 프로세스(spawn)로 공고문 1건을 분석해 본다.
+- `backend/tests/check_report_button.py` — 켜진 데스크톱 앱(`--remote-debugging-port`)에서 문제 보고 버튼을 눌러 다운로드 폴더에 zip이 저장되는지 확인한다. Playwright로 붙으면 다운로드 설정이 바뀌어 CDP로 클릭만 보낸다.
 - CI
   - `windows-check.yml`: PR마다 돈다. ZIP 실행 방식, 화면, 위 두 점검을 확인한다.
   - `desktop-build.yml`: `desktop/**`나 `frontend/**`가 바뀐 PR과 태그에서 돈다.
-    설치 파일을 만들고, OCR 모델이 들어 있는지와 화면 HTML에 날짜가 박히지 않았는지 검사한다.
+    설치 파일을 만들고, OCR 모델, 화면 HTML 날짜, 설치본의 문제 보고 버튼을 검사한다.
 
 ## 오프라인 검증 (먼저 이것부터)
 - 개발 PC의 `backend/app/storage/cache-v1/`에 실제 공고 11건이 저장돼 있다. 이 중 3건이 스캔 PDF다.

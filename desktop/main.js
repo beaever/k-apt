@@ -45,6 +45,9 @@ function startBackend(port) {
     ...process.env,
     KAPT_STORAGE_DIR: path.join(app.getPath("userData"), "storage"),
     KAPT_FRONTEND_DIR: FRONTEND_DIR,
+    // 문제 보고 파일(/api/report)에 기록 파일과 앱 버전을 넣는다
+    KAPT_LOG_DIR: app.getPath("userData"),
+    KAPT_APP_VERSION: app.getVersion(),
     // 한글 Windows의 기본 인코딩(cp949)으로는 로그에 못 쓰는 글자가 있다
     PYTHONUTF8: "1",
     PYTHONIOENCODING: "utf-8",

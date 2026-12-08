@@ -847,6 +847,53 @@ def test_external_popup_routes():
     assert "자동 탐색" in status, status
 
 
+def test_problem_report_zip():
+    """문제 보고 파일: 기록 파일, 최근 작업, 실패 화면·수집 실패·확인 필요 공고만, 용량 한도를 넘는 공고는 빼고 적는다."""
+    import json
+    import zipfile
+
+    from app import main
+
+    with tempfile.TemporaryDirectory() as storage, tempfile.TemporaryDirectory() as logs:
+        cache = os.path.join(storage, "cache-v1")
+        link = "https://www.k-apt.go.kr/bid/bidDetail.do?bidNum={}&type=3"
+        rows = [
+            {"상태": "수집 실패: 첨부 없음", "공고 링크": link.format("A1")},
+            {"상태": "확인 필요: 스캔 PDF(글자 인식)", "공고 링크": link.format("B2")},
+            {"상태": "정상", "공고 링크": link.format("C3")},
+            {"상태": "확인 필요: 큰 공고", "공고 링크": link.format("D4")},
+        ]
+        os.makedirs(os.path.join(storage, "job1"))
+        with open(os.path.join(storage, "job1", main.JOB_RECORD_FILE), "w", encoding="utf-8") as f:
+            json.dump({"status": "done", "rows": rows}, f)
+        for bid, files in (("A1", {"a.pdf": 10}), ("B2", {"b.pdf": 10}), ("C3", {"c.pdf": 10}),
+                           ("D4", {"d.pdf": 300}), ("E5", {"실패화면.html": 10})):
+            os.makedirs(os.path.join(cache, bid))
+            for name, size in files.items():
+                with open(os.path.join(cache, bid, name), "wb") as f:
+                    f.write(b"x" * size)
+        with open(os.path.join(logs, "backend.log"), "w", encoding="utf-8") as f:
+            f.write("log")
+        saved = main.STORAGE_DIR, main.CACHE_DIR, main.REPORT_MAX_NOTICE_BYTES, os.environ.get("KAPT_LOG_DIR")
+        main.STORAGE_DIR, main.CACHE_DIR, main.REPORT_MAX_NOTICE_BYTES = storage, cache, 100
+        os.environ["KAPT_LOG_DIR"] = logs
+        try:
+            out = os.path.join(storage, "report.zip")
+            main.build_report(out)
+            names = zipfile.ZipFile(out).namelist()
+            info = zipfile.ZipFile(out).read("정보.txt").decode("utf-8")
+        finally:
+            main.STORAGE_DIR, main.CACHE_DIR, main.REPORT_MAX_NOTICE_BYTES, log_dir = saved
+            if log_dir is None:
+                os.environ.pop("KAPT_LOG_DIR")
+            else:
+                os.environ["KAPT_LOG_DIR"] = log_dir
+    assert "기록/backend.log" in names and f"작업/job1/{main.JOB_RECORD_FILE}" in names, names
+    assert {"공고/A1/a.pdf", "공고/B2/b.pdf", "공고/E5/실패화면.html"} <= set(names), names
+    assert not any(n.startswith(("공고/C3", "공고/D4")) for n in names), names
+    assert "D4" in info and "공고 폴더: 3건" in info, info
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:

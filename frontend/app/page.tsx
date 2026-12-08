@@ -3,6 +3,11 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8420";
+// 기록 파일·최근 결과·실패한 공고 폴더를 zip 하나로 받는다 (서버 build_report). 의뢰처는 이 파일만 보내면 된다
+const REPORT_URL = `${API_BASE}/api/report`;
+const REPORT_HINT = "문제가 생기면 이 파일을 만들어 담당자에게 카카오톡이나 메일로 보내 주세요.";
+const secondaryButton =
+  "inline-flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-[13px] font-medium text-ink transition-all duration-150 hover:border-subtle hover:bg-surface-2 active:scale-[0.97]";
 
 const REGIONS = ["서울", "인천", "경기"];
 
@@ -393,6 +398,9 @@ export default function Home() {
             <p className="truncate text-[15px] font-bold tracking-tight text-ink">K-apt 낙찰 정보 수집기</p>
             <p className="truncate text-xs text-muted">낙찰공고 검색 · 참가자격 요건 정리 · 엑셀 내려받기</p>
           </div>
+          <a href={REPORT_URL} title={REPORT_HINT} className={`ml-auto flex-none ${secondaryButton}`}>
+            <ReportIcon /> 문제 보고 파일 만들기
+          </a>
         </div>
       </header>
 
@@ -628,16 +636,22 @@ export default function Home() {
               <div>
                 <h2 className="text-base font-bold text-ink">수집하지 못했어요</h2>
                 <p className="mt-1 text-sm leading-relaxed text-muted">{errorMsg}</p>
-                {errorMsg.includes("K-apt 접속이 제한") && (
-                  <a
-                    href={KAPT_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-4 inline-flex h-9 items-center rounded-lg border border-line px-3 text-sm font-medium text-ink hover:bg-surface-2"
-                  >
-                    K-apt 열어서 제한 해제하기 ↗
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {errorMsg.includes("K-apt 접속이 제한") && (
+                    <a
+                      href={KAPT_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-9 items-center rounded-lg border border-line px-3 text-sm font-medium text-ink hover:bg-surface-2"
+                    >
+                      K-apt 열어서 제한 해제하기 ↗
+                    </a>
+                  )}
+                  <a href={REPORT_URL} className={secondaryButton}>
+                    <ReportIcon /> 문제 보고 파일 만들기
                   </a>
-                )}
+                </div>
+                <p className="mt-2 text-xs text-subtle">{REPORT_HINT}</p>
               </div>
             </section>
           )}
@@ -967,6 +981,15 @@ function AlertIcon({ size = 16 }: { size?: number }) {
       <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.5" />
       <path d="M8 4.75v3.75" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
       <circle cx="8" cy="11" r=".9" fill="currentColor" />
+    </svg>
+  );
+}
+
+function ReportIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden className="flex-none">
+      <path d="M4 1.75h5.5L12.25 4.5v9.75H4z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
+      <path d="M8 6.5v3m0 2v.01" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }

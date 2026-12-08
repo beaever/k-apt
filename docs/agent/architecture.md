@@ -1,7 +1,8 @@
 # 구조와 수집 흐름
 
 ## 구성
-- `backend/app/main.py` — FastAPI. `POST /api/collect`(작업 시작), `GET /api/collect/{id}`(진행·결과), `/download`(엑셀).
+- `backend/app/main.py` — FastAPI. `POST /api/collect`(작업 시작), `GET /api/collect/{id}`(진행·결과), `/download`(엑셀),
+  `GET /api/report`(문제 보고 zip, `build_report`).
   - 수집 작업은 백그라운드 작업으로 돌고, 화면은 진행 상태를 주기적으로 조회한다.
   - 작업은 한 번에 하나만 받는다(429). 작업 정보는 메모리(`JOBS`)에 있다.
 - `crawler/step1_search.py` — K-apt 목록. 메인 → 메뉴 링크 클릭 → 검색 → 쪽 넘기기.
@@ -24,9 +25,9 @@
 
 ## 저장 위치
 - 설치 앱: `%APPDATA%\KaptCollector\` — `backend.log`, `backend.prev.log`(직전 실행), `storage/`.
-- `storage/<작업id>/result.xlsx` — 24시간 뒤 새 작업을 시작할 때 지운다.
+- `storage/<작업id>/result.xlsx`, `job.json`(작업 상태·행·조건, 문제 보고용) — 24시간 뒤 새 작업을 시작할 때 지운다.
 - `storage/cache-v1/<공고번호>/` — 첨부파일, `detail.json`, `*.ocr.txt`(글자 인식 결과), `실패화면.html/png`. 30일 보관.
   - 추출 방식이 바뀌면 이름의 버전(cache-v1)을 올려 옛 저장본을 버린다.
 
 ## 환경변수
-`KAPT_STORAGE_DIR`, `KAPT_FRONTEND_DIR`, `DETAIL_CONCURRENCY`, `PARSE_PROCESSES`, `OCR_ENABLED`, `CORS_ORIGINS`(기본 `http://localhost:3000`).
+`KAPT_STORAGE_DIR`, `KAPT_FRONTEND_DIR`, `KAPT_LOG_DIR`(문제 보고에 넣을 기록 폴더), `KAPT_APP_VERSION`, `DETAIL_CONCURRENCY`, `PARSE_PROCESSES`, `OCR_ENABLED`, `CORS_ORIGINS`(기본 `http://localhost:3000`).

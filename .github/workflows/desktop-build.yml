@@ -7,7 +7,8 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: ["desktop/**", ".github/workflows/desktop-build.yml"]
+    # 화면을 바꾼 PR도 정적 빌드 점검(prepare.py)을 거친다
+    paths: ["desktop/**", "frontend/**", ".github/workflows/desktop-build.yml"]
   workflow_dispatch:
 
 permissions:

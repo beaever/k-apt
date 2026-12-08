@@ -34,6 +34,12 @@ function freePort() {
 
 function startBackend(port) {
   backendLog = path.join(app.getPath("userData"), "backend.log");
+  // 오류를 보고 앱을 다시 켜도 오류 난 실행의 기록이 남도록 직전 기록을 하나 보관한다
+  try {
+    fs.renameSync(backendLog, path.join(app.getPath("userData"), "backend.prev.log"));
+  } catch {
+    // 첫 실행
+  }
   const log = fs.openSync(backendLog, "w");
   const env = {
     ...process.env,

@@ -180,6 +180,11 @@ def extract_text(path: str, ocr: bool = False) -> tuple[str, str | None]:
         except (zipfile.BadZipFile, ElementTree.ParseError, KeyError) as e:
             return "", f"HWPX 파싱 실패({str(e)[:100]})"
 
+    if ext == ".txt":
+        # 파일 없이 화면에 공고 내용만 있는 원문 사이트의 글 (step2_download.PAGE_TEXT_FILE)
+        with open(path, encoding="utf-8") as f:
+            return f.read(), None
+
     # ponytail: .zip/.doc 등은 미지원 -> 실제로 나오면 추가
     return "", f"지원하지 않는 첨부파일 형식({ext or '확장자 없음'})이라 텍스트 추출 불가"
 

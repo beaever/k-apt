@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 
 from bs4 import BeautifulSoup
 
@@ -15,7 +16,21 @@ FILE_DOWNLOAD_URL = "https://www.k-apt.go.kr/cmm/file/BID/fileDownload.do"
 EMPTY_FILE_LIST_ERROR = "목록에는 첨부 표시가 있지만 첨부파일 목록이 비어 있음"
 SITE_UNREACHABLE_ERROR = "원문 사이트에 접속하지 못함(사이트 보안 인증서 오류 등)"
 # 다시 받아도 같은 결과인 실패 (실측: 인증서 오류 사이트는 매번 실패). 그 외 원문 사이트 지연은 재시도로 풀렸다.
-PERMANENT_ERRORS = (EMPTY_FILE_LIST_ERROR, SITE_UNREACHABLE_ERROR)
+UNKNOWN_PAGE_ERROR = "원문 페이지에서 공고문 파일이나 공고 내용을 찾지 못함(화면을 실패화면.html로 저장함)"
+PERMANENT_ERRORS = (EMPTY_FILE_LIST_ERROR, SITE_UNREACHABLE_ERROR, UNKNOWN_PAGE_ERROR)
+
+# 알려진 원문 화면의 링크·버튼을 기다리는 시간. 대행사 사이트가 느려 10초 안에 안 뜨는 경우가 있었다
+KNOWN_PAGE_WAIT_MS = 30000
+# 처음 보는 원문 화면에서 눌러 볼 버튼·링크 글자와 받을 파일 형식
+GENERIC_DOWNLOAD_TEXT = re.compile(r"다운로드|첨부|공고문|\.(?:pdf|hwpx?)\b", re.IGNORECASE)
+GENERIC_MAX_CLICKS = 8
+NOTICE_EXTENSIONS = (".pdf", ".hwp", ".hwpx")
+# 파일이 없을 때 화면 글을 공고문으로 볼 조건 (메뉴·안내문만 있는 화면은 제외)
+MIN_PAGE_TEXT = 300
+PAGE_TEXT_HINT = re.compile(r"참\s*가\s*자\s*격|자\s*본\s*금|실\s*적")
+PAGE_TEXT_FILE = "원문화면.txt"
+# 공고문을 못 받은 원문 화면 기록 (HTML·캡처). 다음 개선 때 이 파일들을 보고 경로를 추가한다
+FAILED_PAGE = "실패화면"
 
 
 def _clean(text: str) -> str:
@@ -214,60 +229,125 @@ async def _fetch_external_announcement(page, bid_dir: str, detail: dict) -> tupl
         # 인증서 오류 등으로 접속 자체가 안 되면 버튼을 30초씩 기다리지 않고 바로 실패 처리
         if popup.url.startswith("chrome-error://"):
             return [], SITE_UNREACHABLE_ERROR
-        doc_link = popup.locator("text=공고원문").first
-        # a2p.kr은 2026년 8월경 버튼 이름을 "공고문 다운로드" -> "공고문 전체 다운로드"로 바꿨다
-        download_btn = popup.locator("text=/공고문\\s*(전체\\s*)?다운로드/").first
-        try:
-            await doc_link.or_(download_btn).first.wait_for(timeout=30000)
-        except Exception:
-            return [], "원문 페이지에서 '공고원문' 링크나 '공고문 다운로드' 버튼을 찾지 못함"
-
-        if await doc_link.count():
-            try:
-                async with popup.expect_popup(timeout=30000) as doc_popup_info:
-                    await doc_link.click()
-                doc_popup = await doc_popup_info.value
-            except Exception as e:
-                return [], f"'공고원문' 클릭 후 페이지가 열리지 않음({e})"
-            try:
-                try:
-                    await doc_popup.locator("a[href^='javascript:goLoad']").first.wait_for(timeout=15000)
-                except Exception:
-                    pass
-                file_links = await doc_popup.query_selector_all("a[href^='javascript:goLoad']")
-                if not file_links:
-                    return [], "공고원문 페이지에서 첨부파일 링크를 찾지 못함"
-                files = []
-                for link in file_links:
-                    async with doc_popup.expect_download(timeout=15000) as dl_info:
-                        await link.click()
-                    dl = await dl_info.value
-                    path = _unique_path(bid_dir, dl.suggested_filename)
-                    await dl.save_as(path)
-                    files.append(path)
-                return files, None
-            finally:
-                await doc_popup.close()
-
-        if await download_btn.count():
-            if household := _household_from_external(await popup.content()):
-                detail["household_count"] = household
-            await download_btn.click()
-            try:
-                async with popup.expect_download(timeout=10000) as dl_info:
-                    await popup.click("text=PDF 파일 다운로드")
-            except Exception as e:
-                return [], f"'공고문 다운로드' 메뉴에서 PDF를 받지 못함({e})"
-            dl = await dl_info.value
-            path = _unique_path(bid_dir, dl.suggested_filename)
-            await dl.save_as(path)
-            return [path], None
-
-        return [], "원문 페이지에서 '공고원문' 링크나 '공고문 다운로드' 버튼을 찾지 못함"
+        files, error = await _read_popup(popup, bid_dir, detail)
+        if not files:
+            # 처음 보는 원문 화면이면 다음 개선 때 볼 수 있게 화면을 남긴다 (공고 폴더째 30일 보관)
+            await _save_failed_page(popup, bid_dir)
+        return files, error
     except Exception as e:
         return [], f"외부 원문 사이트에서 첨부파일을 받지 못함({e})"
     finally:
         await popup.close()
+
+
+async def _save_failed_page(popup, bid_dir: str):
+    try:
+        with open(os.path.join(bid_dir, FAILED_PAGE + ".html"), "w", encoding="utf-8") as f:
+            f.write(f"<!-- {popup.url} -->\n" + await popup.content())
+        await popup.screenshot(path=os.path.join(bid_dir, FAILED_PAGE + ".png"), full_page=True)
+    except Exception:
+        pass  # 기록용이라 실패해도 수집 결과에는 영향 없음
+
+
+async def _save_download(download, bid_dir: str) -> str:
+    path = _unique_path(bid_dir, _safe_filename(download.suggested_filename, "첨부파일.bin"))
+    await download.save_as(path)
+    return path
+
+
+async def _read_popup(popup, bid_dir: str, detail: dict) -> tuple[list[str], str | None]:
+    """원문 팝업에서 공고문을 받는다. 알려진 화면 -> 범용 다운로드 -> 화면 글 순서로 시도한다."""
+    doc_link = popup.locator("text=공고원문").first
+    # a2p.kr은 2026년 8월경 버튼 이름을 "공고문 다운로드" -> "공고문 전체 다운로드"로 바꿨다
+    download_btn = popup.locator("text=/공고문\\s*(전체\\s*)?다운로드/").first
+    # a2p.kr 새 화면(2026-11, 공고번호 A...): 하단 "파일첨부" 표의 행마다 [다운로드] 버튼
+    file_rows = popup.locator("table[class*=documentTable] tbody tr")
+    try:
+        await doc_link.or_(download_btn).or_(file_rows.first).first.wait_for(timeout=KNOWN_PAGE_WAIT_MS)
+    except Exception:
+        return await _read_unknown_popup(popup, bid_dir, detail)
+
+    if await file_rows.count():
+        # 시방서·서식의 특허번호·실적 문구가 요건으로 잘못 뽑히지 않게 공고문만 받는다
+        rows = file_rows.filter(has_text="공고문")
+        if not await rows.count():
+            rows = file_rows
+        files = []
+        for i in range(await rows.count()):
+            async with popup.expect_download(timeout=30000) as dl_info:
+                await rows.nth(i).locator("button", has_text="다운로드").click()
+            files.append(await _save_download(await dl_info.value, bid_dir))
+        return files, None
+
+    if await doc_link.count():
+        try:
+            async with popup.expect_popup(timeout=30000) as doc_popup_info:
+                await doc_link.click()
+            doc_popup = await doc_popup_info.value
+        except Exception as e:
+            return [], f"'공고원문' 클릭 후 페이지가 열리지 않음({e})"
+        try:
+            try:
+                await doc_popup.locator("a[href^='javascript:goLoad']").first.wait_for(timeout=15000)
+            except Exception:
+                pass
+            file_links = await doc_popup.query_selector_all("a[href^='javascript:goLoad']")
+            if not file_links:
+                return [], "공고원문 페이지에서 첨부파일 링크를 찾지 못함"
+            files = []
+            for link in file_links:
+                async with doc_popup.expect_download(timeout=15000) as dl_info:
+                    await link.click()
+                files.append(await _save_download(await dl_info.value, bid_dir))
+            return files, None
+        finally:
+            await doc_popup.close()
+
+    if await download_btn.count():
+        if household := _household_from_external(await popup.content()):
+            detail["household_count"] = household
+        await download_btn.click()
+        try:
+            async with popup.expect_download(timeout=10000) as dl_info:
+                await popup.click("text=PDF 파일 다운로드")
+        except Exception as e:
+            return [], f"'공고문 다운로드' 메뉴에서 PDF를 받지 못함({e})"
+        return [await _save_download(await dl_info.value, bid_dir)], None
+
+    return await _read_unknown_popup(popup, bid_dir, detail)
+
+
+async def _read_unknown_popup(popup, bid_dir: str, detail: dict) -> tuple[list[str], str | None]:
+    """처음 보는 원문 화면: 다운로드처럼 보이는 버튼을 눌러 보고, 없으면 화면 글을 공고문으로 쓴다.
+
+    대행사 화면이 바뀔 때마다 사례를 찾아 고치지 않아도 되게 하는 마지막 단계. 엉뚱한 파일(시방서·서식)이나
+    공고문이 아닌 글을 읽을 수 있어 detail["fallback_source"]를 남기고, 엑셀 상태는 "확인 필요"가 된다.
+    """
+    candidates = popup.locator("a, button").filter(has_text=GENERIC_DOWNLOAD_TEXT)
+    files = []
+    for i in range(min(await candidates.count(), GENERIC_MAX_CLICKS)):
+        try:
+            async with popup.expect_download(timeout=5000) as dl_info:
+                await candidates.nth(i).click(timeout=3000)
+            dl = await dl_info.value
+        except Exception:
+            continue  # 다운로드가 아닌 버튼(메뉴 펼치기 등)
+        if os.path.splitext(dl.suggested_filename)[1].lower() in NOTICE_EXTENSIONS:
+            files.append(await _save_download(dl, bid_dir))
+    # 공고문으로 보이는 파일이 있으면 그것만 쓴다 (시방서·서식에서 요건이 잘못 뽑히지 않게)
+    notices = [f for f in files if "공고" in os.path.basename(f)]
+    if files:
+        detail["fallback_source"] = "범용 다운로드"
+        return notices or files, None
+
+    text = await popup.inner_text("body")
+    if len(text) >= MIN_PAGE_TEXT and PAGE_TEXT_HINT.search(text):
+        path = _unique_path(bid_dir, PAGE_TEXT_FILE)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        detail["fallback_source"] = "원문 화면 글"
+        return [path], None
+    return [], UNKNOWN_PAGE_ERROR
 
 
 async def fetch_detail(page, bid_num: str, has_attachment: bool, download_dir: str) -> dict:
